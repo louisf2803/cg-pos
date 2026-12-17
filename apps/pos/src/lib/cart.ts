@@ -93,7 +93,7 @@ export interface CartState {
 
 export type Action =
   | { t: 'add'; product: Product; extras?: ItemExtra[]; pricing?: CartPricingRules; /** dari Detail Produk: jumlah, satuan lain, dan catatan */ qty?: number; unitId?: string; note?: string }
-  | { t: 'custom'; productId: string; name: string; unitPrice: number; qty: number; note?: string }
+  | { t: 'custom'; /** nomor baris yang sudah ditentukan (tagihan PS); baris bernomor sama tidak ditambah dua kali */ id?: string; productId: string; name: string; unitPrice: number; qty: number; note?: string }
   | { t: 'qty'; lineId: string; qty: number; pricing?: CartPricingRules }
   | { t: 'note'; lineId: string; note: string }
   | { t: 'unit'; lineId: string; unitId?: string; pricing?: CartPricingRules }
@@ -202,11 +202,12 @@ export function reduce(s: CartState, a: Action): CartState {
     }
     // Item bebas: selalu baris baru (nama dan harga diketik kasir), tidak digabung dengan baris lain
     case 'custom':
+      if (a.id && s.lines.some((l) => l.id === a.id)) return s;
       return {
         ...s,
         lines: [
           ...s.lines,
-          { id: newId(), productId: a.productId, name: a.name, qty: a.qty, unitPrice: a.unitPrice, ...(a.note ? { note: a.note } : {}) },
+          { id: a.id ?? newId(), productId: a.productId, name: a.name, qty: a.qty, unitPrice: a.unitPrice, ...(a.note ? { note: a.note } : {}) },
         ],
       };
     case 'qty': {

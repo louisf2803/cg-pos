@@ -41,7 +41,7 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000;
 export function splitByItem<T extends SplitLine>(
   lines: T[],
   picks: Record<string, number>,
-  makeId: () => string,
+  makeId: (line: T) => string,
   options?: SplitOptions,
 ): SplitResult<T> {
   const bad = (problem: string): SplitResult<T> => ({ paid: [], remain: [], problem });
@@ -77,7 +77,7 @@ export function splitByItem<T extends SplitLine>(
       }
       paid.push({
         ...l,
-        id: makeId(),
+        id: makeId(l),
         qty: p,
         unitPrice: paidPrice,
       });

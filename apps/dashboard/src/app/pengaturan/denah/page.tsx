@@ -1997,9 +1997,9 @@ function NameDialog({
             <label className="cg-label" htmlFor="jenis-lantai-denah">Jenis lantai</label>
             <select id="jenis-lantai-denah" className="cg-input" value={floorKind} onChange={(e) => setFloorKind(e.target.value as 'cafe' | 'ps')}>
               <option value="cafe">Kafe (meja makan)</option>
-              <option value="ps">PS (station rental)</option>
+              <option value="ps">PS (konsol sewaan)</option>
             </select>
-            <p className="text-xs text-text-muted m-0">Lantai PS tampil di tampilan PS kasir; tiap meja di lantai itu menjadi satu station. Tarif dan game diatur di Station PS.</p>
+            <p className="text-xs text-text-muted m-0">Untuk menambah konsol PS, lebih mudah lewat menu Rental PS: tempatnya di denah dibuat otomatis.</p>
           </div>
         )}
         {isTable && (

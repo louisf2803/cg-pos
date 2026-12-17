@@ -1,4 +1,4 @@
-import { parsePsBoard, psBookingRpcRow, psScheduleError, type PsBoard, type PsBookingRow, type PsPackage, type PsRateBand, type PsSettings, type PsStation } from '@cgpos/shared';
+import { parsePsBoard, psBillTotal, psBookingRpcRow, psLineIds, psScheduleError, type OutletContext, type PsBoard, type PsBookingRow, type PsPackage, type PsRateBand, type PsSettings, type PsStation } from '@cgpos/shared';
 import { supabase } from './api';
 
 type Row = Record<string, unknown>;
@@ -48,6 +48,36 @@ export async function loadPsSettings(outletId: string): Promise<PsSettings> {
   if (error) throw new Error(error.message);
   const r = data as Row;
   return { graceMinutes: Number(r.ps_grace_minutes ?? 5), bookingExpiryMinutes: Number(r.ps_booking_expiry_minutes ?? 120), ...(r.ps_booking_message ? { bookingMessage: r.ps_booking_message as string } : {}) };
+}
+
+/** Cara menghitung total seperti di nota kasir (pajak dan biaya layanan outlet) dan nomor rekening untuk pesan WhatsApp. */
+export interface PsMoney { total: (price: number) => number; bank: string }
+export async function loadPsMoney(outletId: string): Promise<PsMoney> {
+  const [st, tx, ou] = await Promise.all([
+    supabase.from('outlet_settings').select('tax_calc,tax_mode,service_charge_pct,service_charge_taxable,service_charge_order_types').eq('outlet_id', outletId).single(),
+    supabase.from('taxes').select('id,name,rate').eq('is_default', true).is('deleted_at', null),
+    supabase.from('outlets').select('bank_name,bank_account_number,bank_account_name').eq('id', outletId).single(),
+  ]);
+  if (st.error) throw new Error(st.error.message);
+  if (tx.error) throw new Error(tx.error.message);
+  const s = st.data as Row, b = (ou.data as Row | null) ?? {};
+  const settings = {
+    taxCalc: s.tax_calc, taxMode: s.tax_mode, serviceChargePct: Number(s.service_charge_pct), serviceChargeTaxable: !!s.service_charge_taxable, serviceChargeOrderTypes: s.service_charge_order_types ?? [],
+  } as unknown as OutletContext['settings'];
+  const taxes = ((tx.data as Row[] | null) ?? []).map((t) => ({ id: t.id as string, name: t.name as string, rate: Number(t.rate) })) as OutletContext['taxes'];
+  return {
+    total: (price) => psBillTotal(price, { settings, taxes }),
+    bank: b.bank_name && b.bank_account_number ? `${b.bank_name as string} ${b.bank_account_number as string}${b.bank_account_name ? ` a.n. ${b.bank_account_name as string}` : ''}` : '',
+  };
+}
+
+/** Booking yang uangnya sudah tercatat di nota kasir yang lunas. */
+export async function loadPaidBookings(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { data, error } = await supabase.from('order_items').select('id,orders!inner(status)').in('id', ids.flatMap(psLineIds)).is('voided_at', null).eq('orders.status', 'paid');
+  if (error) throw new Error(error.message);
+  const paid = new Set(((data as Row[] | null) ?? []).map((r) => r.id as string));
+  return new Set(ids.filter((id) => psLineIds(id).some((x) => paid.has(x))));
 }
 
 export async function loadPsBoard(outletId: string, from: Date, to: Date): Promise<PsBoard> {

@@ -31,7 +31,13 @@ Keputusan Louis (18 Nov 2026). Kafe yang punya tempat PS: satu bisnis, satu lapo
 ## Daftar game
 - **Per station** (tiap station punya daftar game sendiri), diisi di backend, tampil saat station diketuk di POS.
 
+## Tagihan (keputusan 18 Des 2026, menggantikan "konfirmasi lunas manual")
+- Sewa, tambah waktu, dan booking selalu masuk nota; statusnya dibaca dari nota (nomor baris nota), bukan ditandai manual. Rincian: packages/shared/src/ps-bill.ts.
+- Booking lunas hanya lewat Terima pembayaran di kasir. Yang ditandai "Uang sudah masuk" dari aplikasi karyawan muncul sebagai "belum tercatat di kasir" sampai dicatat.
+- Harga yang disampaikan ke pelanggan (kasir, WhatsApp, aplikasi) sudah termasuk pajak dan biaya outlet.
+
 ## Laporan
+- Ada halaman sendiri (Rental PS, Laporan PS); uangnya tetap bagian dari Laporan Penjualan.
 - Tidak dipisah: PS dan kafe satu kesatuan (boleh tetap diberi kategori produk "Sewa PS" agar bisa difilter bila perlu).
 
 ## Rancangan data (usulan)

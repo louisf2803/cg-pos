@@ -662,7 +662,7 @@ export default function CustomerGroupsPage() {
                             Ubah
                           </button>
                           {!g.isDefault && (
-                            <Link href="/pengaturan/ps?tab=harga" className="cg-btn cg-btn--ghost cg-btn--sm">Harga PS</Link>
+                            <Link href="/ps/harga?tab=khusus" className="cg-btn cg-btn--ghost cg-btn--sm">Harga PS</Link>
                           )}
                           {!g.isDefault && (
                             <button

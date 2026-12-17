@@ -8,6 +8,8 @@ export interface FeatureEntry {
   module: string;
   /** bagian di dalam grup bila ada */
   section?: string;
+  /** kata lain yang mungkin diketik pemakai */
+  keywords?: string;
 }
 
 /** Huruf kecil, tanpa aksen, tanda baca jadi spasi, spasi berlebih dirapikan. */
@@ -18,7 +20,7 @@ export function normalizeSearch(s: string): string {
 function score(e: FeatureEntry, tokens: string[]): number {
   const label = normalizeSearch(e.label);
   const labelWords = label.split(' ');
-  const rest = normalizeSearch(`${e.group} ${e.module} ${e.section ?? ''} ${e.href}`);
+  const rest = normalizeSearch(`${e.group} ${e.module} ${e.section ?? ''} ${e.href} ${e.keywords ?? ''}`);
   let total = 0;
   for (const t of tokens) {
     if (labelWords.some((w) => w === t)) total += 6;

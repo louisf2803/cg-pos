@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClipboardList, Lock, Monitor, Tag, UserCheck, UserRound, X, Minus, Settings, Plus, Save, Search, Trash2, Wifi, WifiOff, Menu, Bell, ScanBarcode, Split, Star, LayoutGrid, Package, Wallet } from 'lucide-react';
-import { unavailableLabel, unavailableMap, CHANNELS, CHANNEL_LABEL, type Channel, checkStockLimit, declaredBasePrice, groupNotePresets, noteHasText, orderTypeLabel, toggleNoteText, type NotePreset, promoProductIds, splitByItem, stockLimitMessage, extrasLineTotal, extrasPerUnit, formatRp, groupVariants, priceOverrideProblem, groupsForProduct, newApplied, newId, pickedExtras, selectionProblem, taxDisplay, type CatalogTile, type ExtraGroup, type Order, type OrderType, type OutletContext, type Product, type Promotion } from '@cgpos/shared';
+import { isPsLineName, nextPsLineId, psLineKey, unavailableLabel, unavailableMap, CHANNELS, CHANNEL_LABEL, type Channel, checkStockLimit, declaredBasePrice, groupNotePresets, noteHasText, orderTypeLabel, toggleNoteText, type NotePreset, promoProductIds, splitByItem, stockLimitMessage, extrasLineTotal, extrasPerUnit, formatRp, groupVariants, priceOverrideProblem, groupsForProduct, newApplied, newId, pickedExtras, selectionProblem, taxDisplay, type CatalogTile, type ExtraGroup, type Order, type OrderType, type OutletContext, type Product, type Promotion } from '@cgpos/shared';
 import { useData, usePending } from '../lib/app-data';
 import { openCustomerDisplayWindow, publishCustomerDisplay } from '../lib/customer-display';
 import { useAsync } from '../lib/use-async';
@@ -23,6 +23,8 @@ import { CustomerPicker } from './CustomerPicker';
 import { DiscountDialog } from './DiscountDialog';
 import { SideDrawer } from './SideDrawer';
 import { PsView } from './PsView';
+import { PsAlerts } from './PsAlerts';
+import { cancelPart, noteOrder, usePsState, usePsSync } from '../lib/ps-store';
 import { NotificationsDialog } from './NotificationsDialog';
 import { notificationsFor, readSeenAt, unreadCount, writeSeenAt } from '../lib/notifications';
 import { Sales } from './Sales';
@@ -141,6 +143,28 @@ export function Register({
   const cart = useCart(ctx, 0, promos.status === 'ready' ? promos.data : NO_PROMOS, pricingRules);
   // tipe pelanggan aktif = grup harga yang dipilih kasir (atau grup pelanggan terdaftar); kosong = Normal
   const activePsGroup = posGroups.some((g) => g.id === cart.state.customerGroupId) ? cart.state.customerGroupId ?? null : normalGroupId;
+
+  // ----- Rental PS: sesi dan booking hidup di sini (bukan di layar PS) supaya tetap tersinkron dan berbunyi saat kasir di tampilan Kafe
+  const [ps, updatePs] = usePsState(ctx.outletId);
+  const [psNote, setPsNote] = useState('');
+  const psSync = usePsSync(data, ps, updatePs, (msg, lineIds) => {
+    const inCart = cart.state.lines.filter((l) => lineIds.some((id) => psLineKey(id) === psLineKey(l.id)));
+    inCart.forEach((l) => cart.dispatch({ t: 'qty', lineId: l.id, qty: 0 }));
+    const full = `${msg}${inCart.length ? ' Barisnya sudah dihapus dari pesanan.' : ''}`;
+    setPsNote(full); setNotice(full);
+  }, hasPs);
+  const psCartKeys = useMemo(() => new Set(cart.state.lines.filter((l) => isPsLineName(l.name)).map((l) => psLineKey(l.id))), [cart.state.lines]);
+  const [psAsk, setPsAsk] = useState<{ lines: CartLine[]; proceed: () => void } | null>(null);
+  /** Baris sewa yang konsolnya masih berjalan tidak boleh hilang diam-diam: tanya dulu sewanya dibatalkan atau tetap jalan. */
+  function removeLines(lines: CartLine[], proceed: () => void) {
+    const live = lines.filter((l) => isPsLineName(l.name) && ps.sessions.some((s) => s.status === 'running' && s.parts.some((p) => p.lineId && !p.paid && psLineKey(p.lineId) === psLineKey(l.id))));
+    if (live.length) setPsAsk({ lines: live, proceed }); else proceed();
+  }
+  function clearCart() {
+    // baris yang sudah ada di nota tersimpan tetap aman di Daftar Order
+    const saved = new Set(ps.bills.filter((b) => b.status === 'open' && b.orderId === cart.state.orderId).map((b) => b.lineId));
+    removeLines(cart.state.lines.filter((l) => !saved.has(l.id)), () => cart.dispatch({ t: 'clear' }));
+  }
 
   const activePricing = useMemo<CartPricingRules>(() => ({
     schedules: schedulesRes.status === 'ready' ? schedulesRes.data : undefined,
@@ -303,6 +327,7 @@ export function Register({
       items: cart.state.lines.map((l) => ({ id: l.id, productId: l.productId, ...(l.unitId ? { unitId: l.unitId } : {}), name: lineOrderName(l), qty: l.qty, unitPrice: l.unitPrice, ...declaredBasePrice(l), extras: l.extras, note: l.note?.trim() || undefined })),
     }, session.employee.id);
     cart.dispatch({ t: 'saved', orderId: o.id });
+    updatePs((s) => noteOrder(s, o, 'open'));
     waitingOrders.reload();
     return o;
   }
@@ -311,7 +336,7 @@ export function Register({
   const splitReprice = (ls: CartLine[]) => repriceLines(ls, { ...activePricing, channel: cart.state.type === 'delivery' ? cart.state.channel ?? null : null });
 
   async function splitPay(picks: Record<string, number>) {
-    const r = splitByItem(cart.state.lines, picks, newId, { hasOrderDiscount: (cart.state.discounts?.length ?? 0) > 0 });
+    const r = splitByItem(cart.state.lines, picks, (l) => (isPsLineName(l.name) ? nextPsLineId(l.id) : newId()), { hasOrderDiscount: (cart.state.discounts?.length ?? 0) > 0 });
     if (r.problem) throw new Error(r.problem);
     r.paid = splitReprice(r.paid); r.remain = splitReprice(r.remain);
     const items = (ls: typeof r.paid) => ls.map((l) => ({ id: l.id, productId: l.productId, ...(l.unitId ? { unitId: l.unitId } : {}), name: lineOrderName(l), qty: l.qty, unitPrice: l.unitPrice, ...declaredBasePrice(l), extras: l.extras, note: l.note?.trim() || undefined }));
@@ -337,6 +362,7 @@ export function Register({
       throw new Error(`Bagian yang dipisah tersimpan sebagai ${part.number}, tetapi pesanan asal belum diperbarui (${e instanceof Error ? e.message : 'galat'}). Cek Daftar Order sebelum membayar.`);
     }
     cart.dispatch({ t: 'load', order: rest, tableName: cart.state.tableName, products: prods.status === 'ready' ? prods.data : undefined });
+    updatePs((s) => noteOrder(noteOrder(s, rest, 'open'), part, 'open'));
     waitingOrders.reload();
     setSplitOpen(false); setKeepCart(true); setPaying(part);
   }
@@ -372,6 +398,7 @@ export function Register({
       onBack={() => { if (keepCart) { setKeepCart(false); setNotice(`Pesanan pisah ${paying.number} belum dibayar; ada di Daftar Order.`); } setPaying(null); }}
       onDone={() => {
         playChime();
+        updatePs((s) => noteOrder(s, paying, 'paid'));
         if (keepCart) { setKeepCart(false); setPanelOpen(true); setNotice(`Bagian pisah ${paying.number} lunas. Sisa pesanan masih terbuka di keranjang.`); }
         else if (!fromList) { cart.dispatch({ t: 'clear' }); setPanelOpen(false); setShowOrders(false); }
         setPaying(null); prods.reload(); waitingOrders.reload();
@@ -545,8 +572,9 @@ export function Register({
 
       {area === 'ps' && hasPs ? (
         <PsView ctx={ctx} customerName={cart.state.customerName} groupId={activePsGroup}
-          orderConsoles={cart.state.lines.map((l) => /^(?:Sewa|Tambah waktu) (\S+) ·/.exec(l.name)?.[1]).filter((x): x is string => !!x)}
-          onAddToOrder={async ({ name, price, note }) => { const productId = await data.getCustomItemProductId(); cart.dispatch({ t: 'custom', productId, name, unitPrice: price, qty: 1, note }); }} />
+          orderType={cart.state.type} cartKeys={psCartKeys} ps={ps} update={updatePs} sync={psSync} note={psNote} setNote={setPsNote}
+          onAddToOrder={async (lines) => { const productId = await data.getCustomItemProductId(); for (const l of lines) cart.dispatch({ t: 'custom', id: l.lineId, productId, name: l.name, unitPrice: l.price, qty: 1, note: l.note }); }}
+          onRemoveFromOrder={(lineId) => cart.state.lines.filter((l) => psLineKey(l.id) === psLineKey(lineId)).forEach((l) => cart.dispatch({ t: 'qty', lineId: l.id, qty: 0 }))} />
       ) : <>
       <nav className="cg-shell__rail" aria-label="Kategori">
         <button className="cg-rail-item" aria-current={cat === 'all'} onClick={() => setCat('all')}><LayoutGrid className="cg-icon cg-icon--xs" aria-hidden /> Semua</button>
@@ -911,7 +939,7 @@ export function Register({
                         aria-label={`Hapus ${l.name}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          cart.dispatch({ t: 'qty', lineId: l.id, qty: 0 });
+                          removeLines([l], () => cart.dispatch({ t: 'qty', lineId: l.id, qty: 0 }));
                         }}
                       >
                         <Trash2 className="w-12 h-12" aria-hidden />
@@ -929,7 +957,7 @@ export function Register({
                           <button
                             type="button"
                             className="w-32 h-32 rounded-md bg-surface border border-border flex items-center justify-center hover:bg-surface-raised"
-                            onClick={() => cart.dispatch({ t: 'qty', lineId: l.id, qty: l.qty - 1, pricing: activePricing })}
+                            onClick={() => { const go = () => cart.dispatch({ t: 'qty', lineId: l.id, qty: l.qty - 1, pricing: activePricing }); if (l.qty <= 1) removeLines([l], go); else go(); }}
                             aria-label={l.qty === 1 ? `Hapus ${l.name}` : `Kurangi ${l.name}`}
                           >
                             {l.qty === 1 ? <Trash2 className="w-12 h-12" /> : <Minus className="w-12 h-12" />}
@@ -941,6 +969,7 @@ export function Register({
                             onClick={() => {
                               const pr = prods.status === 'ready' ? prods.data.find((x) => x.id === l.productId) : undefined;
                               if (pr && !stockOk(pr)) return;
+                              if (isPsLineName(l.name)) { setNotice('Untuk menambah waktu, ketuk konsolnya lalu tekan Tambah waktu.'); return; }
                               cart.dispatch({ t: 'qty', lineId: l.id, qty: l.qty + 1, pricing: activePricing });
                             }}
                             aria-label={`Tambah ${l.name}`}
@@ -1067,7 +1096,7 @@ export function Register({
               type="button"
               className="cg-btn cg-btn--secondary cg-btn--sm flex items-center justify-center gap-4 text-xs"
               disabled={!cart.state.lines.length}
-              onClick={() => cart.dispatch({ t: 'clear' })}
+              onClick={clearCart}
               title="Kosongkan pesanan"
               aria-label="Kosongkan pesanan"
             >
@@ -1275,6 +1304,18 @@ export function Register({
           </ul>
           {pickErr && <p role="alert" className="text-sm text-danger-strong mt-8" data-testid="pick-stock-err">{pickErr}</p>}
           <div className="cg-modal__actions"><button className="cg-btn cg-btn--ghost" onClick={() => { setPicking(null); setPickErr(''); }}>Batal</button></div>
+        </Modal>
+      )}
+      {hasPs && <PsAlerts stations={psStations.status === 'ready' ? psStations.data : []} ps={ps} cartKeys={psCartKeys} tz={ctx.timezone} visible={area === 'cafe'} onOpen={() => setArea('ps')} />}
+      {psAsk && (
+        <Modal title="Sewa PS masih berjalan" onClose={() => setPsAsk(null)}>
+          <ul className="m-0 p-0 list-none grid gap-4">{psAsk.lines.map((l) => <li key={l.id} className="flex justify-between gap-12"><span>{l.name}</span><span className="cg-num">{formatRp(l.unitPrice)}</span></li>)}</ul>
+          <p className="text-sm text-text-muted">Kalau dihapus dari pesanan saja, konsolnya tetap jalan dan ditandai "Belum masuk pesanan" sampai ditagih lagi.</p>
+          <div className="cg-modal__actions flex-wrap">
+            <button className="cg-btn cg-btn--ghost" onClick={() => setPsAsk(null)}>Tidak jadi</button>
+            <button className="cg-btn cg-btn--secondary" onClick={() => { psAsk.proceed(); setPsAsk(null); }}>Sewa tetap jalan</button>
+            <button className="cg-btn cg-btn--danger" onClick={() => { const ids = psAsk.lines.map((l) => l.id); updatePs((s) => ids.reduce((a, id) => cancelPart(a, id), s)); psAsk.proceed(); setPsAsk(null); setNotice('Sewa PS dibatalkan.'); }}>Batalkan sewanya juga</button>
+          </div>
         </Modal>
       )}
       {msgOpen && <NotificationsDialog items={myNotifs} timezone={ctx.timezone} onSeen={markSeen} onClose={() => setMsgOpen(false)} />}

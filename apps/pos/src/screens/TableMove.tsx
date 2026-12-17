@@ -7,6 +7,8 @@ import {
   hydrateTableLayout,
   type DataLayer,
   newId,
+  isPsLineName,
+  nextPsLineId,
   splitByItem,
   type Order,
   type OrderDraft,
@@ -513,7 +515,7 @@ export function SplitOrderDialog({
   };
 
   const splitResult = useMemo(
-    () => splitByItem(order.items, picks, newId),
+    () => splitByItem(order.items, picks, (l) => (isPsLineName(l.name) ? nextPsLineId(l.id) : newId())),
     [order.items, picks],
   );
 

@@ -124,6 +124,12 @@ export function getDashboardRoutePermission(pathname: string): DashboardRoutePer
   if (clean.startsWith('/laporan')) {
     return { moduleId: 'penjualan', featureId: 'dash-laporan', subFeatureId: 'lap-penjualan' };
   }
+  if (clean.startsWith('/ps/laporan')) {
+    return { moduleId: 'penjualan', featureId: 'dash-laporan', subFeatureId: 'lap-penjualan' };
+  }
+  if (clean === '/ps' || clean.startsWith('/ps/')) {
+    return { moduleId: 'pengaturan', featureId: 'set-outlet', subFeatureId: 'set-struk' };
+  }
   if (clean.startsWith('/analisa')) {
     return { moduleId: 'penjualan', featureId: 'dash-analisa', subFeatureId: 'analisa-data' };
   }
@@ -193,6 +199,9 @@ export function getDashboardRoutePermission(pathname: string): DashboardRoutePer
 /** Periksa apakah peran memiliki hak akses LIHAT ke rute dashboard tertentu (A142). */
 export function canRoleAccessDashboardPath(role: RoleDefinition, pathname: string): boolean {
   if (role.baseRole === 'owner') return true;
+
+  // modul Rental PS bisa dimatikan sendiri; selain itu mengikuti izin Laporan dan Pengaturan outlet
+  if (/^\/ps(\/|$)/i.test(pathname) && role.dashboardModuleEnabled?.['ps'] === false) return false;
 
   const perm = getDashboardRoutePermission(pathname);
   if (!perm) return true;

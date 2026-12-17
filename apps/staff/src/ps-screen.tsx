@@ -4,7 +4,7 @@ import {
   PS_WEEKDAY_LABEL, blockHours, bookingWhatsAppLink, dayRangeUtc, fillBookingMessage, formatRp, packageApplies, priceForChoice, psBlocks, sessionSchedule, timelineHours, zonedTime,
   type PsBlock, type PsBoard, type PsBookingRow, type PsChoice, type PsPackage, type PsSettings, type PsStation, type StaffMe,
 } from '@cgpos/shared';
-import { PS_TZ, loadPsBoard, loadPsPackages, loadPsSettings, loadPsStations, saveBooking } from './ps-api';
+import { PS_TZ, loadPaidBookings, loadPsBoard, loadPsMoney, loadPsPackages, loadPsSettings, loadPsStations, saveBooking, type PsMoney } from './ps-api';
 import { todayJakarta } from './api';
 import { Btn, c, s } from './ui';
 
@@ -24,7 +24,8 @@ const KIND_COLOR: Record<PsBlock['kind'], { bg: string; border: string; ink: str
   finished: { bg: '#EEE9E0', border: '#CFC7B8', ink: '#6B6256' }, 'booking-paid': { bg: '#DDEFFA', border: '#2F6FB5', ink: '#1F4F86' }, 'booking-unpaid': { bg: '#F2F8FD', border: '#2F6FB5', ink: '#1F4F86' },
 };
 
-interface Data { stations: PsStation[]; packages: PsPackage[]; settings: PsSettings }
+interface Data { stations: PsStation[]; packages: PsPackage[]; settings: PsSettings; money: PsMoney }
+const dayMonth = (iso: string) => { const d = new Intl.DateTimeFormat('en-CA', { timeZone: PS_TZ }).format(new Date(iso)); return `${Number(d.slice(8))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`; };
 
 /** Jadwal PS: kolom per konsol, jam di kiri (seperti kalender). Semua karyawan melihat; manajer dan pemilik membuat, melunasi, dan membatalkan booking. */
 export function JadwalPs({ me }: { me: StaffMe }) {
@@ -32,6 +33,8 @@ export function JadwalPs({ me }: { me: StaffMe }) {
   const [outletId, setOutletId] = useState(me.outlets[0]?.id ?? '');
   const [base, setBase] = useState<Data | null>(null);
   const [board, setBoard] = useState<PsBoard | null>(null);
+  /** booking yang uangnya sudah ada di nota kasir; null = belum diketahui */
+  const [recorded, setRecorded] = useState<Set<string> | null>(null);
   const [err, setErr] = useState('');
   const [day, setDay] = useState(() => todayJakarta());
   const [now, setNow] = useState(() => new Date());
@@ -44,12 +47,12 @@ export function JadwalPs({ me }: { me: StaffMe }) {
   useEffect(() => {
     let alive = true;
     if (!outletId) return;
-    Promise.all([loadPsStations(outletId), loadPsPackages(outletId), loadPsSettings(outletId)]).then(([stations, packages, settings]) => { if (alive) setBase({ stations, packages, settings }); }).catch((e) => { if (alive) setErr(e instanceof Error ? e.message : 'Gagal memuat konsol PS.'); });
+    Promise.all([loadPsStations(outletId), loadPsPackages(outletId), loadPsSettings(outletId), loadPsMoney(outletId)]).then(([stations, packages, settings, money]) => { if (alive) setBase({ stations, packages, settings, money }); }).catch((e) => { if (alive) setErr(e instanceof Error ? e.message : 'Gagal memuat konsol PS.'); });
     return () => { alive = false; };
   }, [outletId]);
   const reload = useCallback(async () => {
     if (!outletId) return;
-    try { setBoard(await loadPsBoard(outletId, range.from, range.to)); setErr(''); } catch (e) { setErr(e instanceof Error ? e.message : 'Gagal memuat jadwal.'); }
+    try { const b = await loadPsBoard(outletId, range.from, range.to); setBoard(b); setErr(''); setRecorded(await loadPaidBookings(b.bookings.filter((x) => x.paid).map((x) => x.id)).catch(() => null)); } catch (e) { setErr(e instanceof Error ? e.message : 'Gagal memuat jadwal.'); }
   }, [outletId, range]);
   useEffect(() => { void reload(); const t = setInterval(() => void reload(), 30000); return () => clearInterval(t); }, [reload]);
 
@@ -134,7 +137,7 @@ export function JadwalPs({ me }: { me: StaffMe }) {
         <Pressable style={{ flex: 1, backgroundColor: '#0006' }} onPress={() => setSel(null)} accessibilityLabel="Tutup" />
         {sel && (() => {
           const st = stationOf(sel.tableId); const bk = bookingOf(sel); const col = KIND_COLOR[sel.kind];
-          const link = bk && st && bk.phone ? bookingWhatsAppLink(bk.phone, fillBookingMessage(base.settings.bookingMessage, { nama: bk.name, station: st.name, tanggal: `${Number(bk.startAt.slice(8, 10))} ${MONTHS[Number(bk.startAt.slice(5, 7)) - 1]}`, jam: hm(bk.startAt), durasi: durText(bk.durationMinutes), total: formatRp(bk.price), batas: hm(bk.expiresAt), rekening: 'rekening outlet' })) : null;
+          const link = bk && st && bk.phone ? bookingWhatsAppLink(bk.phone, fillBookingMessage(base.settings.bookingMessage, { nama: bk.name, station: st.name, tanggal: dayMonth(bk.startAt), jam: hm(bk.startAt), durasi: durText(bk.durationMinutes), total: formatRp(base.money.total(bk.price)), batas: `${dayMonth(bk.expiresAt)} ${hm(bk.expiresAt)}`, rekening: base.money.bank || 'rekening kami (tanyakan ke kasir)' })) : null;
           return (
             <View style={{ backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 18, gap: 10 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -142,15 +145,16 @@ export function JadwalPs({ me }: { me: StaffMe }) {
                 <Text style={{ fontWeight: '700', color: col.ink, backgroundColor: col.bg, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}>{sel.kind === 'running' ? 'Berjalan' : sel.kind === 'warning' ? 'Hampir habis' : sel.kind === 'overtime' ? 'Lewat waktu' : sel.kind === 'finished' ? 'Selesai' : sel.paid ? 'Lunas' : 'Belum lunas'}</Text>
               </View>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {[['WAKTU', `${hm(sel.start)} – ${hm(sel.end)}`], ['DURASI', durText(Math.round((sel.end.getTime() - sel.start.getTime()) / 60000))], ...(bk ? [['TOTAL', formatRp(bk.price)], ['WHATSAPP', bk.phone ?? '—']] : [])].map(([l, v]) => (
+                {[['WAKTU', `${hm(sel.start)} – ${hm(sel.end)}`], ['DURASI', durText(Math.round((sel.end.getTime() - sel.start.getTime()) / 60000))], ...(bk ? [['TOTAL + PAJAK', formatRp(base.money.total(bk.price))], ['WHATSAPP', bk.phone ?? '—']] : [])].map(([l, v]) => (
                   <View key={l} style={{ width: '48%', borderWidth: 1, borderColor: c.line, borderRadius: 12, padding: 8, backgroundColor: '#FBF9F5' }}><Text style={{ fontSize: 10.5, color: c.muted, letterSpacing: 0.8 }}>{l}</Text><Text style={{ fontWeight: '700', color: c.ink }}>{v}</Text></View>
                 ))}
               </View>
+              {bk?.paid && bk.price > 0 && recorded && !recorded.has(bk.id) && <Text accessibilityRole="alert" style={{ color: c.bad, fontSize: 13 }}>Uang booking ini belum tercatat di kasir. Minta kasir membuka booking ini di tablet lalu menekan Catat ke kasir.</Text>}
               {bk && manager && (
                 <View style={{ gap: 8 }}>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     {link && <View style={{ flex: 1 }}><Btn label="Kirim WhatsApp" onPress={() => void Linking.openURL(link)} /></View>}
-                    {!bk.paid && <View style={{ flex: 1 }}><Btn label="Tandai lunas" ghost disabled={busy} onPress={() => void act(bk, { paid: true })} /></View>}
+                    {!bk.paid && <View style={{ flex: 1 }}><Btn label="Uang sudah masuk" ghost disabled={busy} onPress={() => void act(bk, { paid: true })} /></View>}
                   </View>
                   <Btn label="Batalkan booking" ghost disabled={busy} onPress={() => void act(bk, { status: 'cancelled' })} />
                 </View>
@@ -223,7 +227,8 @@ function BookingForm({ outletId, data, blocks, day, onClose, onSaved }: { outlet
             {pkgs.map((p) => <Pressable key={p.id} onPress={() => { setPkgId(p.id); setErr(''); }} style={[s.chip, pkgId === p.id && { backgroundColor: c.accent }]}><Text style={{ color: pkgId === p.id ? '#fff' : c.ink }}>{p.name}{p.weekdays ? ` (${p.weekdays.map((d) => PS_WEEKDAY_LABEL[d]).join(', ')})` : ''}</Text></Pressable>)}
           </ScrollView>
           {!applies ? <Text style={{ color: c.bad }}>Paket itu tidak berlaku pada hari atau jam yang dipilih.</Text> : null}
-          <Text style={{ fontWeight: '800', fontSize: 18, color: c.ink }}>Total transfer {formatRp(price)}</Text>
+          <Text style={{ fontWeight: '800', fontSize: 18, color: c.ink }}>Total transfer {formatRp(data.money.total(price))}</Text>
+          {data.money.total(price) !== price ? <Text style={s.muted}>Sewa {formatRp(price)} ditambah pajak dan biaya outlet</Text> : null}
           {err ? <Text style={{ color: c.bad }} accessibilityRole="alert">{err}</Text> : null}
           <View style={{ flexDirection: 'row', gap: 8 }}><View style={{ flex: 1 }}><Btn ghost label="Batal" onPress={onClose} /></View><View style={{ flex: 1.5 }}><Btn label={busy ? 'Menyimpan…' : 'Simpan booking'} disabled={busy || !name.trim()} onPress={() => void submit()} /></View></View>
         </ScrollView>

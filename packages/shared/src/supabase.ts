@@ -27,6 +27,7 @@ import { labelPaperError, labelPaperProblem, mergeLabelContent, type LabelPaper,
 import { disposalProblem, fixedAssetProblem, type AssetDepreciationEntry, type FixedAsset } from './fixed-assets';
 import type { IngredientUnavailable, UnavailableProduct } from './availability';
 import { type PsGroupPrices } from './ps';
+import type { PsBill } from './ps-bill';
 import { parsePsBoard, psBookingRpcRow, psScheduleError, psSessionRpcRow, type PsBookingRow, type PsSessionRow } from './ps-schedule';
 import { PS_DEFAULT_BOOKING_EXPIRY_MINUTES, PS_DEFAULT_GRACE_MINUTES, psPackageProblem, psSettingsProblem, psStationProblem, type PsPackage, type PsPackageInput, type PsRateBand, type PsSettings, type PsStation, type PsStationInput } from './ps';
 import { staffAccountProblem, taskTemplateProblem, type StaffAccount, type TaskGateItem, type TaskItem, type TaskRun, type TaskTemplate } from './tasks';
@@ -961,6 +962,32 @@ export function createSupabaseData(client: SupabaseClient, opts: SupabaseDataOpt
       const { data, error } = await db().rpc('ps_booking_upsert', { p_outlet: ctx.outletId, p_row: psBookingRpcRow(row) });
       if (error) throw new DataError('invalid', psScheduleError(error.message ?? ''));
       return { accepted: !!(data as { accepted?: boolean } | null)?.accepted };
+    },
+    async psBills(q) {
+      const pick = 'id,line_total,voided_at,order_id,orders!inner(number,status,opened_at,closed_at)';
+      let rows: Row[] = [];
+      if ('ids' in q) {
+        const ids = [...new Set(q.ids)];
+        for (let i = 0; i < ids.length; i += 80) rows.push(...((must(await db().from('order_items').select(pick).in('id', ids.slice(i, i + 80))) as Row[] | null) ?? []));
+      } else {
+        const { ctx } = await resolve();
+        const productId = await self.getCustomItemProductId();
+        rows = await fetchAll<Row>((f, t) => db().from('order_items').select(pick).eq('product_id', productId).eq('orders.outlet_id', ctx.outletId).gte('orders.opened_at', q.from).lt('orders.opened_at', q.to).order('id').range(f, t));
+      }
+      return rows.map((r): PsBill => ({
+        lineId: r.id as string, orderId: r.order_id as string, orderNumber: r.orders.number as string, amount: Number(r.line_total),
+        status: r.voided_at || r.orders.status === 'void' ? 'void' : r.orders.status === 'paid' ? 'paid' : 'open', ...(r.orders.closed_at ? { paidAt: r.orders.closed_at as string } : {}),
+      }));
+    },
+    async psHistory(range) {
+      const { ctx } = await resolve();
+      const [sessions, bookings] = await Promise.all([
+        fetchAll<Row>((f, t) => db().from('ps_sessions').select('id,table_id,customer_name,pressed_at,billable_start,ends_at,parts,total,paid,status,finished_at,rev').eq('outlet_id', ctx.outletId).gte('billable_start', range.from).lt('billable_start', range.to).order('billable_start').order('id').range(f, t)),
+        fetchAll<Row>((f, t) => db().from('ps_bookings').select('id,table_id,name,phone,start_at,duration_minutes,label,price,paid,status,expires_at,created_by_name,created_at,rev').eq('outlet_id', ctx.outletId).gte('start_at', range.from).lt('start_at', range.to).order('start_at').order('id').range(f, t)),
+      ]);
+      const board = parsePsBoard({ sessions, bookings });
+      const n = now().getTime();
+      return { ...board, bookings: board.bookings.map((b) => (b.status === 'active' && !b.paid && new Date(b.expiresAt).getTime() < n ? { ...b, status: 'expired' as const } : b)) };
     },
     async listPsPackages() {
       const { ctx } = await resolve();

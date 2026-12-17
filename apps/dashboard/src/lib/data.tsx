@@ -32,7 +32,7 @@ function DemoGate({ children }: { children: ReactNode }) {
   const auth = useMemo<AuthInfo>(() => ({ email: 'pemilik@demo.cgpos', signOut: async () => { try { sessionStorage.removeItem(DEMO_KEY); } catch { /* boleh gagal */ } setEntered(false); } }), []);
   if (entered === undefined) return <div className="min-h-screen grid place-items-center" aria-busy="true"><div className="cg-skeleton" style={{ width: 220, height: 24 }} /></div>;
   if (!entered) return <SignIn onDemo={() => { try { sessionStorage.setItem(DEMO_KEY, '1'); } catch { /* boleh gagal */ } setEntered(true); }} />;
-  const data = (fake ??= createFakeData({ kitchenDemo: true }));
+  const data = (fake ??= createFakeData({ kitchenDemo: true, psDemo: true, psHistoryDemo: true }));
   return <AuthCtx.Provider value={auth}><Ctx.Provider value={data}>{children}</Ctx.Provider></AuthCtx.Provider>;
 }
 

@@ -21,6 +21,7 @@ import type { ApprovalInput, ApprovalRequest, ApprovalStatus, RecurringBill, Rec
 import type { AssetDepreciationEntry, DepreciationRunResult, FixedAsset, FixedAssetDisposalInput, FixedAssetInput } from './fixed-assets';
 import type { StaffAccount } from './tasks';
 import type { PsBoard, PsBookingRow, PsSessionRow } from './ps-schedule';
+import type { PsBill } from './ps-bill';
 import type { PsGroupPrices, PsPackage, PsPackageInput, PsSettings, PsStation, PsStationInput } from './ps';
 import type { TaskGateItem, TaskPhase, TaskRun, TaskTemplate, TaskTemplateInput } from './tasks';
 import type { IngredientUnavailable, IngredientUnavailableInput, UnavailableProduct } from './availability';
@@ -117,6 +118,10 @@ export interface DataLayer {
   psSaveSession(row: PsSessionRow): Promise<{ accepted: boolean }>;
   /** Kirim satu booking. Galat: bentrok dengan booking atau sesi lain; karyawan berperan kasir lewat aplikasi HP ditolak. */
   psSaveBooking(row: PsBookingRow): Promise<{ accepted: boolean }>;
+  /** Baris nota PS: menurut nomor baris, atau semua baris item bebas pada nota yang dibuka dalam rentang waktu. */
+  psBills(q: { ids: string[] } | { from: string; to: string }): Promise<PsBill[]>;
+  /** Semua sesi (menurut mulai dihitung) dan booking (menurut jam mulai) dalam rentang, termasuk yang dibatalkan dan hangus. */
+  psHistory(range: { from: string; to: string }): Promise<PsBoard>;
   listPsPackages(): Promise<PsPackage[]>;
   savePsPackage(input: PsPackageInput): Promise<PsPackage>;
   deletePsPackage(id: string): Promise<void>;

@@ -121,3 +121,4 @@ export * from './tasks';
 export * from './staff-requests';
 export * from './ps';
 export * from './ps-schedule';
+export * from './ps-bill';

@@ -27,6 +27,7 @@ import {
   FileText,
   Megaphone,
   Award,
+  Gamepad2,
 } from 'lucide-react';
 
 export type NavItem = {
@@ -37,6 +38,8 @@ export type NavItem = {
   built?: boolean;
   section?: string;
   isSubItem?: boolean;
+  /** kata lain yang mungkin diketik di pencarian fitur */
+  keywords?: string;
 };
 
 export type NavGroup = {
@@ -191,6 +194,24 @@ export const MODUL: NavModule[] = [
         items: [
           { href: '/marketing/kirim', label: 'Kirim kampanye marketing', screen: 'S47', tier: 3, built: true },
           { href: '/marketing/beli', label: 'Beli kampanye marketing', screen: 'S47', tier: 3, built: true },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'ps',
+    label: 'Rental PS',
+    defaultHref: '/ps',
+    groups: [
+      {
+        label: 'Rental PS',
+        icon: Gamepad2,
+        items: [
+          { href: '/ps', label: 'Konsol', screen: 'S32', tier: 1, built: true, keywords: 'ps playstation station rental sewa tarif per jam game area' },
+          { href: '/ps/harga', label: 'Paket dan harga PS', screen: 'S32', tier: 1, built: true, keywords: 'playstation sewa rental khusus member tipe pelanggan' },
+          { href: '/ps/booking', label: 'Booking PS', screen: 'S32', tier: 1, built: true, keywords: 'playstation sewa rental jadwal reservasi pesan tempat' },
+          { href: '/ps/laporan', label: 'Laporan PS', screen: 'S80', tier: 1, built: true, keywords: 'playstation sewa rental pendapatan jam main' },
+          { href: '/ps/aturan', label: 'Aturan sewa dan booking', screen: 'S32', tier: 1, built: true, keywords: 'ps playstation rental tenggang hangus pesan whatsapp' },
         ],
       },
     ],
@@ -368,7 +389,6 @@ export const MODUL: NavModule[] = [
         items: [
           { href: '/pengaturan/outlet', label: 'Bisnis dan outlet', screen: 'S31', tier: 1, built: true },
           { href: '/pengaturan/denah', label: 'Denah dan meja', screen: 'S32', tier: 1, built: true },
-          { href: '/pengaturan/ps', label: 'Station PS', screen: 'S32', tier: 2, built: true },
           { href: '/pengaturan/rekening', label: 'Rekening outlet', screen: 'S31', tier: 2 },
         ],
       },
@@ -445,6 +465,9 @@ export function getModuleForPath(pathname: string, activeModuleHint?: string): N
 
   if (cleanPath.startsWith('/order-online')) {
     return MODUL.find((m) => m.id === 'order-online') || fallback;
+  }
+  if (cleanPath === '/ps' || cleanPath.startsWith('/ps/') || cleanPath === '/pengaturan/ps') {
+    return MODUL.find((m) => m.id === 'ps') || fallback;
   }
   if (cleanPath.startsWith('/keuangan')) {
     return MODUL.find((m) => m.id === 'keuangan') || fallback;

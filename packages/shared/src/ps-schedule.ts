@@ -4,7 +4,8 @@ import { localClock, zonedTime } from './ps';
  * Jadwal PS (migrasi 0159): sesi sewa dan booking per station untuk tampilan blok waktu seperti kalender, di kasir dan aplikasi karyawan.
  * Waktu disimpan sebagai ISO UTC; tampilan memakai zona waktu outlet.
  */
-export interface PsSessionPart { label: string; minutes: number; price: number }
+/** `lineId` = nomor baris nota yang menagih bagian ini (lihat ps-bill.ts); `paid` = notanya sudah lunas. Sesi lama tidak punya keduanya. */
+export interface PsSessionPart { label: string; minutes: number; price: number; lineId?: string; paid?: boolean }
 export type PsSessionStatus = 'running' | 'finished';
 export type PsBookingStatus = 'active' | 'cancelled' | 'started' | 'expired';
 
@@ -38,6 +39,7 @@ const WARN_MS = 10 * 60000;
 export function psBlocks(sessions: readonly PsSessionRow[], bookings: readonly PsBookingRow[], now: Date): PsBlock[] {
   const out: PsBlock[] = [];
   for (const s of sessions) {
+    if (s.status === 'finished' && s.parts.length === 0 && s.total === 0) continue; // sewa dibatalkan
     const start = new Date(s.billableStart), end = new Date(s.endsAt);
     if (s.status === 'finished') {
       const fin = s.finishedAt ? new Date(s.finishedAt) : end;
@@ -49,7 +51,7 @@ export function psBlocks(sessions: readonly PsSessionRow[], bookings: readonly P
     out.push({ id: s.id, tableId: s.tableId, kind, occupiedFrom: new Date(s.pressedAt), title: s.customerName ?? 'Sewa', start, end, ...(left < 0 ? { overtimeEnd: now } : {}), paid: s.paid, source: 'session' });
   }
   for (const b of bookings) {
-    if (b.status !== 'active' && b.status !== 'started') continue;
+    if (b.status !== 'active') continue; // booking yang sudah dimulai tampil sebagai sewanya
     const start = new Date(b.startAt);
     out.push({ id: b.id, tableId: b.tableId, kind: b.paid ? 'booking-paid' : 'booking-unpaid', occupiedFrom: start, title: b.name, start, end: new Date(start.getTime() + b.durationMinutes * 60000), paid: b.paid, source: 'booking' });
   }
@@ -113,7 +115,7 @@ export function parsePsBoard(json: unknown): PsBoard {
   const sessions = ((j.sessions as Raw[] | null) ?? []).map((r): PsSessionRow => ({
     id: r.id as string, tableId: r.table_id as string, ...(r.customer_name ? { customerName: r.customer_name as string } : {}),
     pressedAt: asIso(r.pressed_at), billableStart: asIso(r.billable_start), endsAt: asIso(r.ends_at),
-    parts: ((r.parts as PsSessionPart[] | null) ?? []).map((p) => ({ label: String(p.label), minutes: Number(p.minutes), price: Number(p.price) })),
+    parts: ((r.parts as PsSessionPart[] | null) ?? []).map((p) => ({ label: String(p.label), minutes: Number(p.minutes), price: Number(p.price), ...(p.lineId ? { lineId: String(p.lineId) } : {}), ...(p.paid ? { paid: true } : {}) })),
     total: Number(r.total ?? 0), paid: !!r.paid, status: r.status === 'finished' ? 'finished' : 'running',
     ...(r.finished_at ? { finishedAt: asIso(r.finished_at) } : {}), rev: Number(r.rev ?? 1),
   }));

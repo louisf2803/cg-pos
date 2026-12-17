@@ -45,6 +45,7 @@ import { approvalProblem, nextDueAfter, recurringBillProblem, type ApprovalReque
 import { depreciationSchedule, disposalGainLoss, disposalProblem, fixedAssetProblem, firstDepreciationPeriod, type AssetDepreciationEntry, type FixedAsset } from './fixed-assets';
 import { appointmentProblem, type Appointment, type AppointmentInput } from './appointment';
 import type { IngredientUnavailable, UnavailableProduct } from './availability';
+import type { PsBill } from './ps-bill';
 import { psScheduleError, type PsBoard, type PsBookingRow, type PsSessionRow } from './ps-schedule';
 import type { PsGroupPrices } from './ps';
 import { PS_DEFAULT_BOOKING_EXPIRY_MINUTES, PS_DEFAULT_GRACE_MINUTES, psPackageProblem, psSettingsProblem, psStationProblem, type PsPackage, type PsPackageInput, type PsSettings, type PsStation, type PsStationInput } from './ps';
@@ -169,7 +170,7 @@ const FAKE_COA: [string, string, 'header' | 'detail', Account['category'], strin
 const coaId = (code: string, key?: string) => (key === 'cash_main' ? 'acc-kas' : key === 'bank_main' ? 'acc-bank' : `acc-${code}`);
 interface FakeEntry { id: string; number: string; date: string; description: string; sourceType: string; sourceId?: string; status: 'posted' | 'voided'; reversesId?: string; lines: { accountId: string; debit: number; credit: number; memo?: string }[] }
 
-export interface FakeOptions { now?: () => Date; seed?: boolean; /** dua pesanan terbuka yang sudah ada di layar dapur, untuk pengembangan layar dapur */ kitchenDemo?: boolean; /** lantai PS dengan tiga station, paket, dan game contoh (pengembangan tampilan PS di kasir) */ psDemo?: boolean }
+export interface FakeOptions { now?: () => Date; seed?: boolean; /** dua pesanan terbuka yang sudah ada di layar dapur, untuk pengembangan layar dapur */ kitchenDemo?: boolean; /** lantai PS dengan tiga station, paket, dan game contoh (pengembangan tampilan PS di kasir) */ psDemo?: boolean; /** riwayat sewa dan booking PS contoh untuk laporan di dashboard (butuh psDemo) */ psHistoryDemo?: boolean }
 
 /** Data palsu di memori. PIN disimpan polos HANYA di sini; versi asli memakai bcrypt di server. */
 export function createFakeData(opts: FakeOptions = {}): DataLayer & { reset(): void } {
@@ -733,6 +734,7 @@ export function createFakeData(opts: FakeOptions = {}): DataLayer & { reset(): v
     if (opts.seed !== false) seedHistory();
     if (opts.seed !== false && opts.kitchenDemo) seedKitchenDemo();
     if (opts.seed !== false && opts.psDemo) seedPsDemo();
+    if (opts.seed !== false && opts.psDemo && opts.psHistoryDemo) seedPsHistory();
   }
 
   function seedPsDemo() {
@@ -749,6 +751,38 @@ export function createFakeData(opts: FakeOptions = {}): DataLayer & { reset(): v
       { id: 'pk-3', name: 'Paket 3 jam', price: 25000, durationMinutes: 180, tableIds: [], isActive: true, sort: 1 },
       { id: 'pk-night', name: 'Malam 18.00-21.00', price: 30000, windowStartMin: 1080, windowEndMin: 1260, tableIds: [], isActive: true, sort: 2 },
     ];
+  }
+
+  /** sewa dan booking contoh: lunas, nota belum dibayar, sewa tanpa nota, dan booking yang ditandai lunas tanpa nota */
+  function seedPsHistory() {
+    const base = now().getTime(), iso = (minAgo: number) => new Date(base - minAgo * 60000).toISOString();
+    const lineId = (n: number) => `0e51a000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const note = (id: string, name: string, price: number, minAgo: number, paid: boolean) => {
+      const at = new Date(base - minAgo * 60000);
+      const calc = recompute({ id: `o-${id}`, type: 'takeaway', items: [{ id, productId: 'custom-item-fake', name, qty: 1, unitPrice: price }] }, 0);
+      const m = method('m-cash');
+      orders.push({ id: `o-${id}`, number: formatOrderNumber(CTX.outletCode, CTX.deviceCode, at, seqFor(at), CTX.timezone), type: 'takeaway', cashierId: 'e-sari', status: paid ? 'paid' : 'open',
+        items: [{ id, productId: 'custom-item-fake', name, qty: 1, unitPrice: price, lineTotal: calc.lines[0]!.lineTotal }], subtotal: calc.subtotal, discountTotal: 0, serviceCharge: calc.serviceCharge, taxTotal: calc.taxTotal, rounding: 0, total: calc.total,
+        paidTotal: paid ? calc.total : 0, payments: paid ? [{ id: `pay-${id}`, methodId: m.id, methodName: m.name, kind: m.kind, amount: calc.total, change: 0, paidAt: at.toISOString() }] : [], openedAt: at.toISOString(), ...(paid ? { closedAt: at.toISOString() } : {}) });
+    };
+    const sale = (n: number, tableId: string, name: string, who: string, startAgo: number, minutes: number, price: number, bill: 'paid' | 'open' | 'none') => {
+      psSessionsDb.set(`ps-s${n}`, { id: `ps-s${n}`, tableId, customerName: who, pressedAt: iso(startAgo + 5), billableStart: iso(startAgo), endsAt: iso(startAgo - minutes), parts: [{ label: `${minutes / 60} jam`, minutes, price, lineId: lineId(n) }],
+        total: price, paid: bill === 'paid', status: 'finished', finishedAt: iso(startAgo - minutes), rev: 2 });
+      if (bill !== 'none') note(lineId(n), `Sewa ${name} · ${minutes / 60} jam`, price, startAgo, bill === 'paid');
+    };
+    sale(1, 't-PS5-1', 'PS5-1', 'Dimas', 1500, 120, 20000, 'paid');
+    sale(2, 't-PS5-1', 'PS5-1', 'Rani', 2900, 180, 25000, 'paid');
+    sale(3, 't-PS5-2', 'PS5-2', 'Yoga', 1620, 60, 10000, 'open');
+    sale(4, 't-PS4-1', 'PS4-1', 'Tio', 4400, 120, 14000, 'none');
+    const book = (n: number, tableId: string, name: string, startAgo: number, price: number, over: Partial<PsBookingRow>) => {
+      const id = lineId(100 + n);
+      psBookingsDb.set(id, { id, tableId, name, phone: '081234567890', startAt: iso(startAgo), durationMinutes: 120, label: '2 jam', price, paid: false, status: 'active', expiresAt: iso(-120), createdAt: iso(startAgo > 0 ? startAgo + 600 : 60), rev: 1, ...over });
+      return id;
+    };
+    note(book(1, 't-PS5-2', 'Rudi', -1500, 20000, { paid: true }), 'Booking PS5-2 · 2 jam', 20000, 60, true);
+    book(2, 't-PS4-1', 'Sinta', -2900, 14000, { paid: true });
+    book(3, 't-PS5-1', 'Andre', -1600, 20000, {});
+    book(4, 't-PS5-1', 'Lina', 3000, 20000, { status: 'expired' });
   }
 
   /** riwayat hari ini untuk dashboard: pesanan lunas tersebar sepanjang jam kerja */
@@ -1129,6 +1163,22 @@ export function createFakeData(opts: FakeOptions = {}): DataLayer & { reset(): v
       }
       psBookingsDb.set(row.id, clone(row));
       return { accepted: true };
+    },
+    async psBills(q) {
+      const ids = 'ids' in q ? new Set(q.ids) : null;
+      const out: PsBill[] = [];
+      for (const o of orders) {
+        if (!ids && 'from' in q && (o.openedAt < q.from || o.openedAt >= q.to)) continue;
+        for (const it of o.items) {
+          if (ids ? !ids.has(it.id) : it.productId !== 'custom-item-fake') continue;
+          out.push({ lineId: it.id, orderId: o.id, orderNumber: o.number, amount: it.lineTotal, status: o.status === 'void' ? 'void' : o.status === 'paid' ? 'paid' : 'open', ...(o.closedAt ? { paidAt: o.closedAt } : {}) });
+        }
+      }
+      return out;
+    },
+    async psHistory(range) {
+      const inside = (v: string) => new Date(v).getTime() >= new Date(range.from).getTime() && new Date(v).getTime() < new Date(range.to).getTime();
+      return clone<PsBoard>({ sessions: [...psSessionsDb.values()].filter((s) => inside(s.billableStart)), bookings: [...psBookingsDb.values()].filter((b) => inside(b.startAt)) });
     },
     async listPsPackages() { return clone([...psPackages].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name))); },
     async savePsPackage(input: PsPackageInput) {

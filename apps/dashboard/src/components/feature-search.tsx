@@ -34,7 +34,7 @@ export function FeatureSearchBar() {
   const entries = useMemo<Entry[]>(() => {
     const out: Entry[] = [];
     for (const m of MODUL) for (const g of m.groups) for (const i of g.items) {
-      out.push({ href: i.href, label: i.label, group: g.label, module: m.label, ...(i.section ? { section: i.section } : {}), moduleId: m.id, locked: !!m.locked });
+      out.push({ href: i.href, label: i.label, group: g.label, module: m.label, ...(i.section ? { section: i.section } : {}), ...(i.keywords ? { keywords: i.keywords } : {}), moduleId: m.id, locked: !!m.locked });
     }
     return out;
   }, []);
